@@ -63,7 +63,7 @@ object Indicators {
      * regardless of real nm width, a deliberately wide final band for
      * sparser high-altitude/contrail traffic).
      */
-    val RING_BANDS_NM: List<Double> = listOf(2.0, 5.0, 10.0, 15.0, POLAR_MAX_RANGE_NM)
+    val RING_BANDS_NM: List<Double> = listOf(2.0, 5.0, 10.0, 15.0, 25.0, 35.0, POLAR_MAX_RANGE_NM)
 
     /**
      * Half-angle (deg) of RAW mode's forward field of view — 75 deg

@@ -108,7 +108,7 @@ class IndicatorsTest {
     fun constants_matchDocumentedValues() {
         assertEquals(50.0, Indicators.POLAR_MAX_RANGE_NM, 1e-9)
         assertEquals(Relevance.DEFAULTS.rangeExtensionCapNm, Indicators.POLAR_MAX_RANGE_NM, 1e-9)
-        assertEquals(listOf(2.0, 5.0, 10.0, 15.0, 50.0), Indicators.RING_BANDS_NM)
+        assertEquals(listOf(2.0, 5.0, 10.0, 15.0, 25.0, 35.0, 50.0), Indicators.RING_BANDS_NM)
         assertEquals(75.0, Indicators.FOV_HALF_ANGLE_DEG, 1e-9)
     }
 

@@ -227,6 +227,8 @@ class MainActivity : Activity() {
     private var settingsScreenView: View? = null
     private var colorblindToggleBtn: TextView? = null
     private var groundHideToggleBtn: TextView? = null
+    private var passengerToggleBtn: TextView? = null
+    private val passengerMode = org.vectair.vcas.car.logic.PassengerMode(thresholdMph = 5.0)
     private val altPresetButtons = mutableMapOf<String, TextView>() // "off" or a PRESETS_FT value as string
 
     // ---- Onboarding screen state (2026-08-27) ----
@@ -764,6 +766,16 @@ class MainActivity : Activity() {
             }
         })
 
+        body.addView(buildSettingsSectionHeader("Passenger mode"))
+        body.addView(buildSettingsToggleRow("Passenger mode (use Suppress while moving)") { btn ->
+            passengerToggleBtn = btn
+            btn.setOnClickListener {
+                passengerMode.toggle()
+                refreshSettingsScreen()
+                updateRawPopupInteractivity()
+            }
+        })
+
         body.addView(buildSettingsSectionHeader("Traffic Filtering"))
         body.addView(buildSettingsToggleRow("Hide aircraft on the ground") { btn ->
             groundHideToggleBtn = btn
@@ -896,6 +908,11 @@ class MainActivity : Activity() {
 
     /** Re-syncs every dynamic bit of the settings screen with current state — matches `_refreshSettingsScreen()`. */
     private fun refreshSettingsScreen() {
+        passengerToggleBtn?.let { btn ->
+            val on = passengerMode.enabled
+            btn.text = if (on) "On" else "Off"
+            setToggleActive(btn, on)
+        }
         colorblindToggleBtn?.let { btn ->
             val on = VcasSettings.isColorblindSafeEnabled()
             btn.text = if (on) "On" else "Off"
@@ -1231,6 +1248,9 @@ class MainActivity : Activity() {
 
     private fun onLocationChanged(location: Location) {
         lastKnownLocation = location
+        val wasPassenger = passengerMode.enabled
+        passengerMode.setSpeedMph(currentSpeedMph())
+        if (wasPassenger && !passengerMode.enabled) refreshSettingsScreen()
         if (location.hasBearing()) {
             lastKnownBearingDeg = location.bearing.toDouble()
         }
@@ -1974,12 +1994,12 @@ class MainActivity : Activity() {
      * triggered call site.
      */
     private fun updateRawPopupInteractivity() {
-        val interactive = currentSpeedMph() <= GPS_HEADING_MIN_SPEED_MPH
+        val interactive = currentSpeedMph() <= GPS_HEADING_MIN_SPEED_MPH || passengerMode.enabled
         rawPopupSuppressBtn?.alpha = if (interactive) 1f else 0.45f
     }
 
     private fun onRawPopupSuppressClick() {
-        if (currentSpeedMph() > GPS_HEADING_MIN_SPEED_MPH) return
+        if (currentSpeedMph() > GPS_HEADING_MIN_SPEED_MPH && !passengerMode.enabled) return
         val hex = rawPopupCurrentHex ?: return
         suppressedUntilMs[hex] = System.currentTimeMillis() + SUPPRESS_DURATION_SECONDS * 1000L
         hideRawPopup()
