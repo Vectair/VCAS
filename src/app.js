@@ -348,8 +348,6 @@
     _applyThemeToDom(initialTheme);
     ColorblindMode.init();
     _updateColorblindToggleBtn();
-    PassengerMode.init();
-    _updatePassengerToggleBtn();
     SimplifiedTypeMode.init();
     _updateSimplifyTypesToggleBtn();
     AirRangeRingsOption.init();
@@ -359,6 +357,8 @@
     TrafficRules.init();
     ActiveRoutingProvider.init();
     ManualTilt.init();
+    PassengerMode.init();
+    _updatePassengerModeToggleBtn();
     View3DClouds.init();
     _updateView3DCloudsToggleBtn();
     _sync3DButtonState();
@@ -547,7 +547,13 @@
     document.getElementById("btn-settings-export")?.addEventListener("click", (e) => {
       e.preventDefault();
       ObservationLogger.exportFallback();
+      LogPanel.refreshFallbackBadge();
       _refreshSettingsScreen();
+    });
+
+    document.getElementById("btn-passenger-mode-toggle")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      onPassengerModeToggleClick();
     });
 
     document.getElementById("btn-mode-order-reset")?.addEventListener("click", (e) => {
@@ -1113,7 +1119,7 @@
    * if it's already open, mirroring _syncCalibButtonState()'s own shape —
    * see applySpeedOverrideIfActive()'s own call to this. */
   function _syncUserepButtonState() {
-    const blocked = _interactionBlocked();
+    const blocked = userSpeedMph > CONFIG.GPS_HEADING_MIN_SPEED_MPH;
     document.getElementById("btn-userep-open")?.classList.toggle("userep-toggle-disabled", blocked);
     if (blocked) {
       const screen = document.getElementById("userep-screen");
@@ -1125,7 +1131,7 @@
    * (a multi-field form is real screen interaction, unlike the Weather
    * screen's own read-only display, which stays ungated). */
   function openUserepScreen() {
-    if (_interactionBlocked()) return;
+    if (userSpeedMph > CONFIG.GPS_HEADING_MIN_SPEED_MPH) return;
     _renderUserepForm();
     document.getElementById("userep-screen")?.classList.remove("hidden");
   }
@@ -1228,7 +1234,7 @@
    * the next scheduled refresh()) before closing the form on a short
    * delay, so the confirmation message is actually readable. */
   async function onUserepSubmitClick() {
-    if (_interactionBlocked()) {
+    if (userSpeedMph > CONFIG.GPS_HEADING_MIN_SPEED_MPH) {
       closeUserepScreen();
       return;
     }
@@ -1673,6 +1679,7 @@
     }
 
     _updateColorblindToggleBtn();
+    _updatePassengerModeToggleBtn();
     _refreshRoutingProviderSettings();
     _updateCalibSettingsStatus();
   }
@@ -1861,15 +1868,6 @@
       });
     });
 
-    // 8z. Passenger mode toggle
-    const btnPassenger = document.getElementById("btn-passenger-toggle");
-    if (btnPassenger) {
-      btnPassenger.addEventListener("click", (e) => {
-        e.preventDefault();
-        onPassengerToggleClick();
-      });
-    }
-
     // 9. Colour-blind-safe visibility palette toggle
     const btnColorblind = document.getElementById("btn-colorblind-toggle");
     if (btnColorblind) {
@@ -1980,31 +1978,6 @@
    */
   function _applyNavStyleToDom() {
     document.body.dataset.navStyle = NavDisplayStyle.get();
-  }
-
-  // ---- Passenger mode ----
-
-  /** True while distraction-gated controls (LOG, popup buttons, USEREP,
-   * manual tilt) must be locked: moving above the threshold AND the user
-   * hasn't declared themselves a passenger. */
-  function _interactionBlocked() {
-    return !PassengerMode.isEnabled() && userSpeedMph > CONFIG.GPS_HEADING_MIN_SPEED_MPH;
-  }
-
-  function onPassengerToggleClick() {
-    PassengerMode.toggle();
-    _updatePassengerToggleBtn();
-    // Re-run the shared speed convergence point so every gated control
-    // re-evaluates immediately (and re-locks if turned off while moving).
-    applySpeedOverrideIfActive();
-  }
-
-  function _updatePassengerToggleBtn() {
-    const on = PassengerMode.isEnabled();
-    const btn = document.getElementById("btn-passenger-toggle");
-    if (!btn) return;
-    btn.textContent = on ? "On" : "Off";
-    btn.classList.toggle("active", on);
   }
 
   // ---- Colour-blind-safe visibility palette ----
@@ -2194,7 +2167,7 @@
     const slider = document.getElementById("manual-tilt-slider");
     const valueLabel = document.getElementById("manual-tilt-value");
 
-    const disabledBySpeed = _interactionBlocked();
+    const disabledBySpeed = userSpeedMph > CONFIG.GPS_HEADING_MIN_SPEED_MPH;
     toggle.classList.toggle("manual-tilt-toggle-disabled", disabledBySpeed);
     toggle.classList.toggle("active", ManualTilt.isEnabled());
 
@@ -2218,7 +2191,7 @@
   }
 
   function onManualTiltToggleClick() {
-    if (_interactionBlocked()) return; // can't even enable while moving
+    if (userSpeedMph > CONFIG.GPS_HEADING_MIN_SPEED_MPH) return; // can't even enable while moving
     ManualTilt.setEnabled(!ManualTilt.isEnabled());
     _syncManualTiltUI();
     _reapplyCameraNow();
@@ -2235,6 +2208,39 @@
     ManualTilt.reset();
     _syncManualTiltUI();
     _reapplyCameraNow();
+  }
+
+  // ---- Passenger Mode (2026-10-03) ----
+
+  /**
+   * Unlike onManualTiltToggleClick() above, this is allowed to flip ON
+   * regardless of current speed — the whole feature exists to be switched
+   * on BY a passenger while the vehicle may already be moving at normal
+   * road speed (see passengerMode.js's own doc comment). Re-syncs LogPanel/
+   * UI's own interactive state immediately rather than waiting for the
+   * next GPS tick, matching every other settings toggle's own "don't make
+   * the user wait to see the effect" convention.
+   */
+  function onPassengerModeToggleClick() {
+    PassengerMode.toggle();
+    _updatePassengerModeToggleBtn();
+    LogPanel.setSpeedMph(userSpeedMph);
+    UI.setSpeedMph(userSpeedMph);
+  }
+
+  function _updatePassengerModeToggleBtn() {
+    const on = PassengerMode.isEnabled();
+    const btn = document.getElementById("btn-passenger-mode-toggle");
+    if (btn) {
+      btn.textContent = on ? "On" : "Off";
+      btn.classList.toggle("active", on);
+    }
+    const status = document.getElementById("passenger-mode-status");
+    if (status) {
+      status.textContent = on
+        ? `Logging is unlocked while moving. Auto-disables after ${CONFIG.PASSENGER_MODE_DWELL_MINUTES} continuous minutes stopped.`
+        : `When on, lets you use the LOG panel and popup log/Suppress buttons above ${CONFIG.GPS_HEADING_MIN_SPEED_MPH}mph — for a passenger, not the driver.`;
+    }
   }
 
   function showConfigWarningIfNeeded() {
@@ -2337,6 +2343,12 @@
     if (SpeedSimPanel.isActive()) {
       userSpeedMph = SpeedSimPanel.getSpeedMph();
     }
+    // Passenger Mode's own dwell-timer auto-revert (2026-10-03) — must run
+    // BEFORE LogPanel/UI's own setSpeedMph() below, so PassengerMode.
+    // isEnabled() already reflects a just-expired dwell window by the time
+    // those two read it, rather than being one tick stale.
+    PassengerMode.setSpeedMph(userSpeedMph);
+    _updatePassengerModeToggleBtn();
     // Gates whether the LOG panel — and, same rationale, the detail
     // popup's own log-outcome/Suppress buttons (2026-08-24 follow-up,
     // ui.js's setSpeedMph) — are interactive right now (distraction/safety
@@ -2344,7 +2356,7 @@
     // both the real GPS path (onGpsSuccess) and the dev speed override
     // (onSpeedSimChanged) stay in sync with a single line, not two that
     // could drift.
-    const gateSpeedMph = PassengerMode.isEnabled() ? 0 : userSpeedMph;
+    const gateSpeedMph = userSpeedMph;
     LogPanel.setSpeedMph(gateSpeedMph);
     UI.setSpeedMph(gateSpeedMph);
     // Hybrid's manual-tilt override (2026-09-09) — same convergence point,
@@ -3563,6 +3575,7 @@
     };
     const observation = ObservationLogger.buildObservation(item, userState, outcomeCode);
     await ObservationLogger.record(observation);
+    LogPanel.refreshFallbackBadge(); // see logPanel.js's own doc comment on this
   }
 
   // ---- Routing Core Integration ---- //
