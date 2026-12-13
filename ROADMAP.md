@@ -444,6 +444,8 @@ This project's own established pattern is "synced in dedicated passes,
 not every change" — the following PWA features have no native
 equivalent yet, accumulated across many passes without a full sync:
 
+- RAW range bands `[2,5,10,15,25,35,50]` and Passenger mode (2026-12-13) —
+  native `Indicators.kt` still has the old 5-band array; no passenger mode.
 - Traffic Rules (filter/highlight by type/category/altitude/military-
   civil) — no native settings screen, no `military`/`dbFlags` field in
   `NormaliseAircraft.kt`.
@@ -692,3 +694,9 @@ polling) are done and confirmed building. Not started:
 - Not built: TAF windows, Open-Meteo wind in the upwind weighting, native Android port of present weather/wind, showing present-weather effects on the Weather screen.
 
 - **Weather tuning follow-ups (2026-10-12):** `visible_airframe` entries under showers/100% mid+high cover replay to "Very unlikely" (3 cases) — consider capping the upper-air/present-weather effect at "Possibly visible" instead of the worst tier. Open-Meteo cell cover % can't see gaps. Re-run `tools/backfill_weather.js` + `tools/replay_log.js` as the log grows (new entries carry `computed.weatherUsed`).
+
+## Passenger mode follow-ups (2026-12-13)
+
+- Passenger mode (live in the PWA) deliberately leaves 3D View and compass calibration locked above 5mph because GPS course overrides the compass there. Unlocking them for passengers would need the compass kept live while moving.
+- Passenger mode and the 25/35nm bands are verified at logic level only; no browser or device check yet.
+- 25/35nm band values are untuned guesses.

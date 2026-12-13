@@ -49,8 +49,8 @@ const Indicators = (() => {
    * (where resolving "is this one a bit closer than that one" actually
    * matters) gets more usable screen space than a strictly linear scale
    * would give it, while distant traffic still visibly separates into "how
-   * far, roughly" bands instead of a single distant blob. The final band
-   * (15 to POLAR_MAX_RANGE_NM/50) is deliberately wide — it only ever holds
+   * far, roughly" bands instead of a single distant blob. The outer bands
+   * (15 to POLAR_MAX_RANGE_NM/50, split 15-25-35-50 since 2026-12-13) only ever hold
    * high-altitude/contrail-relevant traffic (see relevance.js), which is
    * inherently sparser than low-altitude local traffic, so one wide band
    * is enough to keep them from collapsing onto the exact same point
@@ -63,7 +63,7 @@ const Indicators = (() => {
    * visible; the banded *plot position* for far traffic is the part that
    * matters.
    */
-  const RING_BANDS_NM = [2, 5, 10, 15, POLAR_MAX_RANGE_NM];
+  const RING_BANDS_NM = [2, 5, 10, 15, 25, 35, POLAR_MAX_RANGE_NM];
 
   /**
    * Half-angle (deg) of RAW mode's forward field of view — 75° either side

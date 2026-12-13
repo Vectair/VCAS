@@ -198,4 +198,13 @@ t.eq(Indicators.capForViewportWidth(901), 10, "width just above 900 is the large
   t.eq(result.y, null, "y is null for a bearing outside the FOV (Geo's own restriction, independent of relevance)");
 }
 
+// ---- RING_BANDS_NM shape (2026-12-13: 25/35nm added between 15 and 50) ----
+{
+  const b = Indicators.RING_BANDS_NM;
+  t.eq(b.join(","), "2,5,10,15,25,35,50", "RING_BANDS_NM has the intermediate 25 and 35nm bands");
+  t.ok(b.every((v, i) => i === 0 || v > b[i - 1]), "RING_BANDS_NM strictly ascending");
+  t.eq(b[b.length - 1], Indicators.POLAR_MAX_RANGE_NM, "last band equals POLAR_MAX_RANGE_NM");
+  t.ok(b.indexOf(10) >= 0, "10nm (default RAW range) still present");
+}
+
 t.done();
