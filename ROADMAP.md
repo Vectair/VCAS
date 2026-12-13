@@ -709,5 +709,5 @@ polling) are done and confirmed building. Not started:
 
 ## Passenger mode follow-ups (2026-12-13)
 
-- Live behaviour is the ORIGINAL passenger mode (CLAUDE.md 2026-10-03): LOG + popup log/Suppress only, 5-minute continuous-stop auto-off, not persisted. USEREP reports, Hybrid manual tilt, 3D View and compass calibration remain locked above 5mph. Widening the exemption to USEREP/manual tilt is a separate, not-yet-requested decision.
+- Live behaviour is the ORIGINAL passenger mode (CLAUDE.md 2026-10-03): LOG + popup log/Suppress only, 5-minute continuous-stop auto-off, not persisted. USEREP reports and Hybrid manual tilt are now also unlocked for passengers (2026-12-13); 3D View and compass calibration remain locked above 5mph (sensor limit: needs the compass kept live while moving).
 - The 25/35nm range bands are untuned guesses; neither they nor passenger mode have been checked on a real device.
