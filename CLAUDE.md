@@ -15730,136 +15730,253 @@ tick concept at all. Not verified: real on-device rendering — the same
 carries for every UI change checked this way, not yet confirmed by the
 project owner on their own phone.
 
-## Admin dashboard: "Live Pipeline" tab — the visibility estimate, stage by stage, per connected user (2026-10-10)
+## VCAS internal data dashboard — heatmap/weather/model-calibration analytics, deployed outside this repo (2026-09-26/27)
 
-Direct request: a live tab on the admin web page showing each user currently
-using VCAS, which locations their weather is pulled from (and how much each
-applies), and the aircraft list sent to each user with every algorithm stage
-applied to each aircraft ending in its overall likelihood %. Closed test, so
-exposing positions is explicitly fine — **not for an open audience.**
+Direct request: a private, non-public analytics page for the ground-truth
+observation log — a heatmap of where sightings are logged, the weather in
+effect at each one, leaderboards, and a live confusion matrix ("does the
+model's own predicted visibility tier match what testers actually
+marked?"). Lives at `https://vectair.org/vcas-data/`, **not committed to
+this repo** — same handoff pattern as the ADS-B/METAR/USEREP relays and
+`log.php` (see "Central observation log" above): it's Bluehost-side
+infrastructure carrying real credentials, not something that belongs in
+version control.
 
-**The admin page is not in this repo.** It lives on Bluehost
-(`public_html/vcas-data/`: `index.php` = PHP-session login + dashboard,
-`stats.php` = session-gated JSON feed over `vcas-log/logs/observations.jsonl`).
-The project owner uploaded those files; the cloud session cannot reach
-vectair.org (proxy 403), so the tab was built as an **additive patch of a
-copy** (zero lines of the original removed) and handed back as a zip. Note
-`stats.php` has the two relay shared keys written in plain text — they were
-not copied into the repo or any commit.
+**What it is, architecturally**: a single-file dashboard (`index.php`)
+that fetches from a sibling `stats.php`, which reads the SAME
+`logs/observations.jsonl` file `log.php` (`vcas-log/`) already appends
+to — read-only, never writes to it. `stats.php` excludes crash/watchdog
+reports (`"kind":"error"` entries) automatically. Charts are hand-rolled
+inline SVG (no charting library dependency), using the dataviz skill's
+validated default categorical palette re-checked against this app's own
+`--bg-panel`/`--bg-dark` surfaces, plus the real visibility-tier
+`colorblindSafe` hex values (`visibility.js`) reused wherever a chart
+specifically represents the model's own predicted tier, so a tier means
+the same colour there as everywhere else in the app. A small
+`SimplifiedType` table (ported from `src/logic/simplifiedType.js`, kept
+in sync by hand) powers an optional "group aircraft families" toggle on
+the leaderboard. Heatmap via Leaflet + leaflet.heat (CDN).
 
-**Data path:** app -> `LivePresence` (`src/dev/livePresence.js`, POST every
-5s, inert while `CONFIG.LIVE_RELAY_URL` is blank) -> `live-relay/relay.php`
-(stores the LATEST snapshot per install in `data/<installId>.json`, lazy
-prune >10 min, 200-file cap, 256KB body cap, CORS handled before auth) ->
-`vcas-data/live.php` (same session gate as `stats.php`, reads `data/` off
-disk, so no key ever reaches the admin browser) -> the tab, polling every 3s
-only while it is visible. Relay + `live.php` + patched `index.php` are not
-committed here (same hand-off pattern as the other relays).
+**Sections**: KPI tiles (total observations, distinct testers by
+`installId`, date span, overall model-agreement %, most-used screen);
+observer/aircraft position heatmap; a 2×2 confusion matrix (predicted-
+visible-vs-actually-not-seen and predicted-not-visible-vs-actually-seen,
+both directions, with counts/percentages and a breakdown of which
+predicted tier is wrong most often, in which direction) — this is the
+automated version of the manual "pull real log data and cross-tab
+outcome vs. predicted label" work the visibility-model calibration
+passes earlier in this file did by hand; weather correlation (sky
+condition/METAR visibility/present-weather phenomena/local-obstruction
+density, each split by outcome, plus a dedicated "not visible — weather"
+validation card checking whether that outcome actually correlates with
+reported bad conditions); leaderboards; observations-per-day and daily-
+agreement-rate trend lines; usage-pattern histograms (mode/speed/
+altitude/range); a sortable, paginated raw table. All of it live-
+filterable by date range/screen mode/outcome group, one shared filter
+state driving every section.
 
-**No scoring is re-derived anywhere.** `Visibility.estimate()` now returns an
-extra `trace` array (one entry per stage: tier before/after, score, changed
-flag, short note: angularSize, an optional veryClose/contrail/rangeCap
-override, staleness, metar, upperAir, localObstruction, userep). Pure
-bookkeeping — all 45 pre-existing visibility checks still pass unchanged.
-`MODEL_VERSION` bumped to `2026-10-10` (new trace field, no scoring change).
-`src/logic/liveSnapshot.js` (pure, tested) packages user + weather sources +
-the nearest 40 aircraft with their traces; `app.js`'s `_buildLiveSnapshot()`
-feeds it the same `userState` shape `refreshAirMode()` builds.
-`metarProvider`/`upperAirProvider` now also expose station / model-grid
-lat-lon so the sources can be placed on the map.
+**Verified before handoff, this project's own established discipline for
+anything built without direct server access**: 220 synthetic sample
+observations (shaped exactly like real `ObservationLogger.
+buildObservation()` output) run through a real local PHP server, driven
+by a real Playwright/Chromium harness — confirmed correct filtering,
+confusion-matrix math (checked by isolating outcome groups and watching
+the matrix cells zero out correctly), zero console errors, zero
+horizontal overflow at 320–1400px (a real CSS Grid `1fr`-track blowout
+was caught and fixed this way — `1fr` alone doesn't clamp to
+`minmax(0,1fr)`, so a wide table/SVG descendant was forcing `.card`
+wider than the viewport).
 
-**"Percentage each location applies" is descriptive, not a model property.**
-The real model uses the single nearest METAR station, the single Open-Meteo
-cell and the single freshest USEREP independently, each for different inputs
-— never a blend. `sharePct` is an inverse-distance share (distance floored at
-1nm) across those three, labelled as such on the page. The map-tile source
-sits at the user and has no share. The number that shows REAL influence is
-`affected`: how many of the sent aircraft that source actually changed the
-tier of. Because stages run in order (METAR before upper-air before
-obstruction), a later source often shows few/no changes simply because an
-earlier one already capped the aircraft — that is accurate, not a bug.
+### The real deploy saga: `.htaccess` Basic Auth was silently broken on this specific server — worked around with a PHP session gate instead
 
-**Verified:** 36 new checks (`tests/logic/liveSnapshot.test.js`, suite now 11
-files) on the trace and snapshot; relay exercised over real HTTP (preflight
-204, 401 with CORS headers, 400/413 validation, storage, prune); and the real
-dashboard driven in Chromium against the real relay + `live.php` (login,
-unauthenticated `live.php` -> 403, two users, 40 aircraft rows, map markers,
-idle flip after 30s, polling stops/resumes with the tab, no page errors; 20/20).
-**Not verified:** the live Bluehost deploy, and LiteSpeed honouring
-`live-relay/data/.htaccess` (`php -S` ignores it) — the deploy notes make
-checking that a mandatory step, because snapshots contain real positions.
+Genuinely the most time spent on any part of this delivery, worth
+recording in detail so it isn't re-diagnosed from scratch if it ever
+resurfaces. The dashboard shows real GPS positions of real testers (a
+small number of known people), so it was built access-gated from the
+start, not just relying on an unlisted URL.
 
-## Blended low-level weather: up to 3 nearest METARs + Open-Meteo, replacing "single nearest METAR" (2026-10-11)
+**Both a hand-written `.htaccess` (`AuthType Basic`/`AuthUserFile`/
+`Require valid-user`) AND cPanel's own native "Directory Privacy" tool
+(which generates its own, guaranteed-compatible `.htaccess`/`.htpasswd`
+pair) produced the identical symptom: every request 404'd, with no
+login prompt ever appearing** — confirmed via DevTools Network tab
+(`WWW-Authenticate` header absent, a genuine server-returned 404 status,
+not an app-level soft-404). Ruled out, one at a time, over a long back-
+and-forth: folder permissions (755, correct), the `.htpasswd` file's own
+permissions (644, correct), the `AuthUserFile` path itself (this
+server's real home directory is `/home4/eqfcdzmy/`, NOT the generic
+`/home/`Bluehost's own docs would suggest — a real, worth-remembering
+fact about this specific account), rewrite-rule ordering in the site's
+root `public_html/.htaccess` (a front-controller pattern — `RewriteCond
+%{REQUEST_FILENAME} !-f`/`!-d` → `index.php` — an exemption rule added
+for `vcas-data`/`vcas-log`/the relay folders made no observable
+difference either way), and the Apache/LiteSpeed error log (came back
+completely clean for every one of these requests — ruling out a "hard"
+config error, consistent with either a genuine file-not-found or an
+app-level 404, not distinguishing between them). The account's PHP
+handler (`ea-php82___lsphp` in the cPanel-generated block) confirms this
+server runs **LiteSpeed**, not stock Apache — LiteSpeed is known to
+diverge from Apache's own error-handling behaviour in edge cases, and is
+the most likely reason for this, though the exact root cause was never
+conclusively identified from outside the server.
 
-Prompted by the Live Pipeline dashboard showing only ONE METAR source. The
-model had only ever used the single nearest station (`metarProvider.js`
-kept the nearest and discarded the rest); the project owner's intended
-design — a best-guess observation for the user's own position, blended
-across nearby fields — had been discussed but never built. Built now:
+**Fix: moved authentication out of `.htaccess` entirely, into a plain
+PHP session gate.** `index.php` (renamed from `index.html`) checks
+`$_SESSION['vcas_authed']` before rendering anything; unauthenticated
+requests get a small password-only login form (bcrypt-verified via
+`password_hash()`/`password_verify()`, no username — a single shared
+credential for one internal tool, not a multi-user system).
+`session.cookie_httponly`/`secure`/`samesite=Strict` all set.
+`stats.php` checks the exact same session flag before returning any
+data, so it can't be fetched directly to route around the login screen.
+`.htaccess` is now just the `noindex`/`X-Robots-Tag` header — no
+`AuthType` directive anywhere in the folder at all. This sidesteps
+whatever LiteSpeed-specific issue was breaking Basic Auth entirely,
+since plain PHP execution on this server was already proven reliable
+(the relays run as plain PHP scripts here too). Verified end-to-end
+against a real local PHP server before handoff: wrong password rejected,
+correct password grants a real session that persists across requests,
+`stats.php` returns 403 while logged out and real 200 JSON once
+authenticated, `?logout=1` correctly revokes the session.
 
-- **`src/logic/lowLevelWeather.js`** (new, pure, tested): the 3 nearest
-  usable METARs (obs not older than 2h — closed fields drop out) are
-  weighted by inverse distance SQUARED (distance floored at 0.5nm), so at
-  an airfield that station is ~100% and equidistant stations split 50/50.
-  Each station also has a trust factor, 1.0 within 15nm fading to 0 at
-  40nm; the untrusted remainder goes to **Open-Meteo**, so with no
-  reporting field nearby Open-Meteo is 100% of the low level too. Distances
-  are recomputed from the user's live position on every call (memoised 60s).
-  The 15/40nm, 3-station and 2h numbers are tuned guesses.
-- **`visibility.js`**: `_applyMetarAdjustment`/`_lowestOccludingLayer`
-  removed, replaced by `_applyLowLevelWeatherAdjustment`. Per station,
-  severity for the aircraft = lowest BKN/OVC/VV layer at or below 5,000ft
-  AGL and under the aircraft (OVC/VV 1.0, BKN 0.5); Open-Meteo low cloud %
-  maps the same way (>=90 ~ overcast, >=70 ~ broken) and only counts for
-  aircraft above an assumed 1,500ft stratus base. Weighted blend >= 0.75
-  acts as overcast (worst tier), >= 0.35 as broken (cap at Possibly).
-  Visibility is a weighted mean over the stations, applied only when
-  METARs hold >= half the weight. The trace stage is still named "metar";
-  its note shows the shares ("EGGP 50% / Open-Meteo 12%"). Above 5,000ft
-  `_applyUpperAirAdjustment` (low-band cutoff 6500 -> 5000) is the only
-  cloud source. **Behaviour change to be aware of:** METAR layers whose
-  base is above 5,000ft AGL are no longer used at all (the owner's rule:
-  METARs don't speak for the sky above that); flip `LOW_TOP_AGL_FT` if
-  that proves wrong. `MODEL_VERSION` -> 2026-10-11.
-- **`metarProvider.js`**: keeps up to 8 stations (`stations`, nearest
-  first) alongside the legacy nearest-station fields the Weather screen
-  reads; search box widened to +/-1 degree; also re-fetches after moving 15nm.
-- **Dashboard**: `liveSnapshot.js` now emits one METAR row per blended
-  station with its real share; the Live Pipeline tab (updated
-  `vcas-data/index.php`, hand-off file, not in the repo) also got a
-  persistent-map fix (the whole card was being rebuilt every 3s, which made
-  the map flash) and chip/tier-bar visuals.
+**Lesson, matching this file's own repeated theme**: when a well-
+established, standard mechanism (`.htaccess` Basic Auth, confirmed
+working elsewhere on the same account via that `.htpasswds` folder at
+account root) fails identically across two independent implementations
+with every individually-testable cause ruled out, the productive move is
+switching to a completely different mechanism the platform is already
+proven to support (plain PHP, confirmed via the working relay endpoints)
+rather than continuing to debug the original approach blind.
 
-Verified: 24 new checks in `tests/logic/lowLevelWeather.test.js`, the
-older visibility/liveSnapshot tests updated for the new semantics (one
-test's premise — "low band is immune to Open-Meteo" — is now true only
-when a trusted METAR exists), full suite green, dashboard re-driven in
-Chromium. NOT verified against live aviationweather.gov data (same caveat
-as before; `obsTime` as epoch seconds is still an assumption — if it
-isn't, the 2h staleness filter simply does nothing).
+**Credentials are not recorded here** — same discipline this file
+already applies to the relays' own shared secret keys, never printed in
+this changelog. Kept by the project owner outside this repo, same as
+every other deploy-time credential in this project's history.
 
-## Present weather, wind weighting, full weather record per log entry, replay tooling (2026-10-12)
+## Passenger Mode — a real exemption from the 5mph logging gate (2026-10-03)
 
-Direct design discussion with the project owner, following the blended low-level weather build (above): present weather (rain/fog/snow/thunder) matters because it changes slant and vertical visibility in ways the reported prevailing vis and cloud don't, and it is short-lived and patchy. Also: wind should make an upwind station count for more. And the existing log history should be usable to tune all of this.
+Direct request: "a 'passenger' mode accessed in settings so that I can
+use the logging function if I'm in a vehicle but not driving." Confirmed
+shape, from the same message: stays on through NORMAL driving speed —
+that's the whole point, a genuine inversion of how every other speed-
+gated control in this app behaves — and auto-disables itself only once
+the vehicle has been travelling at or below `CONFIG.
+GPS_HEADING_MIN_SPEED_MPH` CONTINUOUSLY for `CONFIG.
+PASSENGER_MODE_DWELL_MINUTES` (5, the project owner's own suggested
+default). Once speed goes back above the threshold after that auto-
+disable, there's no separate "driving mode" to re-enter — the app is
+simply no longer exempting the logging controls from the gate they'd
+already be under regardless, same as if Passenger Mode had never been
+turned on this trip.
 
-**`src/logic/presentWeather.js` (new, pure, tested):** decodes a station's `wxString` into (a) a visibility CEILING (`impliedVisSm` for precipitation/thunder/blowing — any height; `impliedVisFogSm` for fog/mist/haze/smoke/dust — only aircraft below ~3,000ft AGL, because fog is shallow), applied as `min(reported, implied)` so a station already reporting 800m fog is not penalised twice; and (b) extra severity (`fogAdd` low, `precipAdd` fading out 5,000→10,000ft AGL), capped at 0.5 so present weather alone lowers a tier by about one step and never reaches the worst tier ("informing, not dictating"). Shallow fog (MI/BC/PR) adds nothing for aircraft above it. SH ×0.6, VC ×0.4 (patchy/not-at-station); transient weather (precip, TS) decays with observation age (full to 20 min, half by 100 min); fog does not decay. `_stationSeverity` in `visibility.js` now = cloud severity + `PresentWeather.severityAdd(...)`, capped at 1; the trace note for the weather stage lists each station's weather group. `MODEL_VERSION` -> 2026-10-12.
+**New `src/passengerMode.js`** — same small persisted-module shape this
+codebase already establishes (`init`/`isEnabled`, mirroring `ManualTilt`'s
+own structure closely, since it's the nearest existing precedent: a
+speed-gated settings toggle with its own `setSpeedMph()` hook into the
+one shared convergence point, `app.js`'s `applySpeedOverrideIfActive()`).
+Two real, deliberate departures from that precedent, both because the
+feature's own premise is the opposite of `ManualTilt`'s:
+- `toggle()` is always allowed either direction — `ManualTilt.setEnabled()`
+  refuses to even turn ON above the speed gate; this one exists
+  specifically to be switched on BY a passenger while the vehicle may
+  already be moving at normal road speed.
+- `setSpeedMph()` doesn't force-disable the instant speed crosses the
+  threshold (what `ManualTilt`/3D View/compass calibration all do) — it
+  runs the exact same CONTINUOUS-dwell state machine `_checkOffRoute()`
+  (app.js, off-route reroute detection) already established for this
+  codebase: a condition has to hold without interruption for the full
+  delay before anything fires, reset to "not yet" the instant it's no
+  longer true, never accumulated across on/off blips. A red light or a
+  few seconds of stop-and-go shouldn't silently drop Passenger Mode
+  mid-journey; a genuinely sustained stop (parked, trip over, possible
+  driver change) is a real reason to require re-confirmation.
 
-**Wind / upwind weighting (`lowLevelWeather.js`):** a station whose wind carries its air towards the user gets a distance-weight multiplier (up to ~1.5), a downwind one is reduced (floor 0.3); scaled by wind speed (none below 3kt, full at 15kt); fog-type reports use a much weaker strength (0.15 vs 0.5) because fog forms in place. VRB/missing wind = no effect. `metarProvider.js` now keeps `windDirDeg`/`windSpeedKt` (`wdir`/`wspd` from aviationweather.gov — unverified against a live response). Open-Meteo wind and TAF are NOT used (TAF deliberately deferred).
+**Deliberately NOT persisted across a reload** — same reasoning as
+`ManualTilt`'s own enabled-state (not its pitch value, which does
+persist): real speed isn't known yet at load time, and silently resuming
+an active passenger-mode exemption from a previous session — possibly a
+different vehicle, a different person in the seat — is exactly the kind
+of stale assumption the whole auto-revert mechanism exists to prevent.
+Every fresh load, and every auto-revert, starts from the same explicit,
+no-recent-confirmation state.
 
-**Item 1 of the retro-fit plan — every new log entry carries the full weather record:** `computed.weatherUsed = { blend, userep, trace }` — the blended stations with weights, wind multipliers, decoded present-weather effects, the USEREP report applied, and the stage-by-stage tier trace. Future entries therefore never need a historic-archive lookup.
+**New `CONFIG.PASSENGER_MODE_DWELL_MINUTES`** (5, `config.js`) — a real
+tunable constant, not hardcoded inside the module, matching this file's
+own established "centralise the numbers that might get retuned" practice
+(`GPS_HEADING_MIN_SPEED_MPH`, `OFF_ROUTE_REROUTE_DELAY_SECONDS`, etc.) —
+the Settings-screen hint text reads this value live, so the displayed
+copy can't drift from the real dwell window if it's ever retuned.
 
-**Item 3 (for old entries) — tools, not committed output:** `tools/backfill_weather.js` (reads a `vcas-logs` checkout, fetches Iowa Environmental Mesonet METARs for the 3 nearest GB stations + Open-Meteo archive cloud cover per entry, writes a clearly-labelled `source:"reconstructed"` JSON) and `tools/replay_log.js` (re-runs `Visibility.estimate()` over logged entries with logged or reconstructed weather, prints outcome vs logged-tier vs replayed-tier). The replay works against the real log now (162 entries replayed; 11 change tier under the current model, run with logged weather only, which for old entries is mostly absent). The backfill needs mesonet.agron.iastate.edu + archive-api.open-meteo.com — **blocked in this sandbox (proxy 403); not run, and its response parsing is unverified against live data.** The project owner was asked to add those domains (plus api.open-meteo.com, aviationweather.gov) to the cloud environment's allowed domains (item 2); until then it must be run from a machine with network access.
+**Wiring — extends the two EXISTING choke points this app already
+funnels every speed-gated logging decision through, rather than adding a
+third.** `logPanel.js`'s `setSpeedMph()`/its LOG-button click guard, and
+`ui.js`'s `_actionsInteractive()` (the single function gating both the
+popup's log-outcome buttons and its Suppress button) — each gained one
+`|| PassengerMode.isEnabled()` clause, nothing else about either module
+changed. `app.js`'s `applySpeedOverrideIfActive()` calls `PassengerMode.
+setSpeedMph(userSpeedMph)` FIRST, before `LogPanel.setSpeedMph()`/`UI.
+setSpeedMph()` — order matters here: if the dwell window has just
+elapsed, `PassengerMode.isEnabled()` needs to already read `false` by the
+time those two check it, not be one tick stale. A new `onPassengerMode
+ToggleClick()` re-syncs `LogPanel`/`UI`'s own interactive state
+immediately on toggle (same "don't make the user wait for the next GPS
+tick" convention every other settings toggle in this app already
+follows), and `_updatePassengerModeToggleBtn()` keeps both the toggle
+button's On/Off label and a plain-language status hint (which message
+depends on current state — what it does, while off; how long until it
+auto-reverts, while on) in sync, called from `init()`, the toggle's own
+click handler, `applySpeedOverrideIfActive()` (so Settings reflects a
+just-happened auto-revert even if it wasn't open at the time), and
+`_refreshSettingsScreen()` (so reopening Settings is never stale).
 
-All constants are untuned guesses; the replay against `not_visible_weather` entries is the way to tune them. Tests: `tests/logic/presentWeather.test.js` (48 checks: parsing, intensity/descriptor/age behaviour, geometry, wind weighting, scoring without double-counting). Not done: native Android port; TAF; Open-Meteo wind; Weather screen still shows only the nearest METAR.
+**Settings row lives in "Data & Logging,"** directly above the existing
+"buffered observations" export row — the section this toggle most
+directly concerns, not a new section of its own.
 
-## Log replay with reconstructed weather; mid-deck cap for high-band aircraft (2026-10-12)
+**Verified with real execution throughout, this project's own
+established discipline, across three separate harnesses, not reasoned
+through**:
+1. 10 real Playwright checks against the actual shipped `passengerMode.js`
+   with a monkey-patched `Date.now()` for deterministic dwell-timer
+   testing (no real 5-minute wait) — enabling above the speed threshold;
+   staying enabled through sustained normal-speed movement; a brief
+   under-dwell dip not disabling it; three separate short dips with a
+   return-above-threshold between each NOT accumulating toward the dwell
+   (the specific "blips don't accumulate" guarantee `_checkOffRoute()`'s
+   own pattern is built to provide); a genuine continuous 5-minute stop
+   auto-disabling it (checked at 4:59 — still on — and 5:01 — off); the
+   exact-at-threshold boundary (`<=`, not `<`); a manual re-toggle after
+   an auto-disable working cleanly; and `setSpeedMph()` being a safe no-op
+   while already disabled.
+2. 12 real Playwright checks loading the actual, unmodified `logPanel.js`/
+   `ui.js` together (not extracted fragments) — confirming the LOG button
+   and popup log/Suppress buttons are genuinely dimmed/inert above 5mph
+   with Passenger Mode off, genuinely interactive above 5mph once it's
+   on, that a real click on the popup's log button actually fires its
+   outcome callback (not just looks enabled), and — the case most likely
+   to regress silently — that the LOG button automatically re-dims the
+   instant the dwell-timer auto-revert fires, with no manual action
+   needed.
+3. 11 real Playwright checks against the real, extracted (verbatim, not
+   retyped) Settings-screen markup and `app.js` functions — the toggle
+   button's label/active-class and the status hint's own two different
+   messages (confirmed to read the real `CONFIG` values, not hardcoded
+   numbers) both update correctly on a real click, and `LogPanel`/`UI`
+   are confirmed re-synced immediately rather than waiting for the next
+   speed tick.
 
-Backfill ran for real once the weather domains were allowed (Node needs `NODE_USE_ENV_PROXY=1` for the sandbox proxy). IEM METAR archive works; `archive-api.open-meteo.com` stays daily-rate-limited, so `tools/backfill_weather.js` now uses `api.open-meteo.com/v1/forecast` (what the app uses live; covers ~3 months) and stops asking after a 429. Replay of 162 entries: 6 of 11 `not_visible_weather` now drop a tier; no new `visible_airframe` regressions from this fix (3 existing ones fall to "Very unlikely" under showers / 100% mid+high cover — possible over-aggressiveness, n=3, untuned).
+**33 checks total across all three harnesses, zero failures.** Full
+existing `tests/` suite re-run afterward — still all passing, unaffected
+(this feature touches `config.js`/`passengerMode.js`/`logPanel.js`/
+`ui.js`/`app.js`/`index.html`, none of `src/logic/`).
 
-Investigating three high-altitude `not_visible_weather` entries that stayed "Likely": two were in fact capped; the third (34,625ft over 100% MID cloud, 25% high) exposed a real gap — `_applyUpperAirAdjustment` only checked the aircraft's own band, ignoring a dense deck below it. A high-band aircraft is now capped by max(mid, high) cover. `MODEL_VERSION` -> 2026-10-12b; 3 new tests (visibility.js 49 checks, suite green).
+Not done: no change to the native Android Auto port (same standing
+"synced in dedicated passes, not every change" note this file carries
+for every other PWA-only feature) — it has no LOG/popup speed-gating
+equivalent to extend in the first place.
 
-## Extra RAW range bands + Passenger mode (2026-12-13)
+## Extra RAW range bands (2026-12-13), and the Passenger mode duplicate that was replaced
 
 **Range:** `Indicators.RING_BANDS_NM` is now `[2, 5, 10, 15, 25, 35, 50]` (was `[2,5,10,15,50]`) — the range selector had a big 15→50nm jump. Everything (selector cycle, rings, banded dot scale, suppressed edge dots) derives from that one array, so no other code changed; default 10nm is still found via `indexOf(10)`. 25/35 are untuned guesses. Native Kotlin `Indicators.kt` still has the old 5-band array (standing native-lag note).
 
-**Passenger mode — never existed before this entry** (earlier discussion of it was never built). New `src/passengerMode.js` (persisted boolean, `vcas-passenger-mode`), Settings → Display & Accessibility → "Passenger mode (log while moving)". When on, the 5mph distraction lock is lifted for LOG, the popup's log/Suppress buttons, USEREP and Hybrid manual tilt: `applySpeedOverrideIfActive()` feeds those modules speed 0, and app.js uses `_interactionBlocked()` for its own gates. **Deliberately NOT lifted:** 3D View and compass calibration — their lock is a sensor reason (GPS course overrides the compass above 5mph), not just safety. Self-declared; unverifiable. Verified at logic level only (module toggle/persistence, band array/scale, tests green); the settings row and live gating have not been exercised in a browser or on a device.
+**Passenger mode — a duplicate was built here by mistake, then replaced (2026-12-13).** The real Passenger Mode already existed (2026-10-03 entry above, commit `99d2740`, on `claude/vcas-data-dashboard-c31ur6`) but had never been merged to `main`; a session working from `main` searched only its own tree, found nothing, and built a second, different `src/passengerMode.js` (persisted, never auto-off, also unlocking USEREP and manual tilt, in Display & Accessibility) and shipped it to `main`. Corrected the same day by merging the dashboard branch and discarding the duplicate, so the live behaviour is the ORIGINAL: stays on through driving speed, auto-disables after `CONFIG.PASSENGER_MODE_DWELL_MINUTES` (5) continuously at/below 5mph, not persisted, Settings → Data & Logging, scope = LOG + popup log/Suppress only. USEREP and manual tilt stay locked above 5mph. **Lesson: before building anything the owner says "was discussed", run `git branch -a` and `git log --all -S<term>`, not just a grep of the working tree.**

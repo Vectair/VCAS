@@ -48,6 +48,13 @@ not automated deployment. Needs the project owner to paste in (or upload)
 the actual current live file for each relay as the starting point, since
 no session has ever had direct access to what's actually deployed.
 
+**Same gap, now a third instance (2026-09-27)**: the internal VCAS data
+dashboard (`vectair.org/vcas-data/` — `index.php`/`stats.php`/
+`.htaccess`, see CLAUDE.md's own dated entry) is Bluehost-side PHP
+handed over via `SendUserFile`, same as the two relays and `log.php` —
+not committed here either, for the same reason and with the same fix
+available whenever this item is actually picked up.
+
 ### 2. No persisted, repeatable automated test suite — STARTED (2026-09-18)
 
 Every verification in this project's entire history — hundreds of
@@ -444,7 +451,7 @@ This project's own established pattern is "synced in dedicated passes,
 not every change" — the following PWA features have no native
 equivalent yet, accumulated across many passes without a full sync:
 
-- RAW range bands `[2,5,10,15,25,35,50]` and Passenger mode (2026-12-13) —
+- RAW range bands `[2,5,10,15,25,35,50]` (2026-12-13) and Passenger mode —
   native `Indicators.kt` still has the old 5-band array; no passenger mode.
 - Traffic Rules (filter/highlight by type/category/altitude/military-
   civil) — no native settings screen, no `military`/`dbFlags` field in
@@ -556,6 +563,11 @@ equivalent yet, accumulated across many passes without a full sync:
   stem to the SCREEN label, Screen/Navigation label parity, and white
   separator lines) has no native equivalent — the native bottom bar has
   no bracket/tick concept at all to bring in line with it.
+- Passenger Mode (2026-10-03): a Settings toggle exempting a non-driving
+  occupant from the LOG/popup 5mph speed gate, with a continuous-dwell
+  auto-revert after a sustained stop (`src/passengerMode.js`) — no native
+  equivalent at all; the native port's own LOG/popup gating (if any)
+  would need the same `PassengerMode`-style exemption ported to Kotlin.
 
 A real full native sync pass — not a single-feature port — is probably
 worth scheduling once the PWA's own feature velocity slows down, rather
@@ -697,6 +709,5 @@ polling) are done and confirmed building. Not started:
 
 ## Passenger mode follow-ups (2026-12-13)
 
-- Passenger mode (live in the PWA) deliberately leaves 3D View and compass calibration locked above 5mph because GPS course overrides the compass there. Unlocking them for passengers would need the compass kept live while moving.
-- Passenger mode and the 25/35nm bands are verified at logic level only; no browser or device check yet.
-- 25/35nm band values are untuned guesses.
+- Live behaviour is the ORIGINAL passenger mode (CLAUDE.md 2026-10-03): LOG + popup log/Suppress only, 5-minute continuous-stop auto-off, not persisted. USEREP reports, Hybrid manual tilt, 3D View and compass calibration remain locked above 5mph. Widening the exemption to USEREP/manual tilt is a separate, not-yet-requested decision.
+- The 25/35nm range bands are untuned guesses; neither they nor passenger mode have been checked on a real device.

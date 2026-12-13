@@ -26,6 +26,7 @@ const LogPanel = (() => {
 
   function init() {
     _buildPanel();
+    _updateFallbackBadge();
   }
 
   /**
@@ -38,11 +39,18 @@ const LogPanel = (() => {
    * app already uses elsewhere, not a new number to keep in sync.
    * Called from app.js's applySpeedOverrideIfActive() on every GPS/speed
    * update, real or dev-simulated.
+   *
+   * Also interactive whenever PassengerMode.isEnabled() (2026-10-03) — a
+   * non-driving occupant's own explicit exemption from this exact gate,
+   * see passengerMode.js's own doc comment. applySpeedOverrideIfActive()
+   * always calls PassengerMode.setSpeedMph() before this, so its own
+   * auto-revert (a sustained low-speed stop) has already been applied by
+   * the time this reads it.
    */
   function setSpeedMph(mph) {
     _speedMph = mph;
     const toggle = document.getElementById("lp-toggle");
-    const interactive = _speedMph <= CONFIG.GPS_HEADING_MIN_SPEED_MPH;
+    const interactive = _speedMph <= CONFIG.GPS_HEADING_MIN_SPEED_MPH || PassengerMode.isEnabled();
     if (toggle) toggle.classList.toggle("lp-toggle-disabled", !interactive);
     // Force-closes an already-open panel the moment speed crosses the
     // threshold, rather than leaving it open until the user manually taps
@@ -67,7 +75,7 @@ const LogPanel = (() => {
     toggle.textContent = "LOG";
     toggle.addEventListener("click", e => {
       e.stopPropagation();
-      if (_speedMph > CONFIG.GPS_HEADING_MIN_SPEED_MPH) return; // see setSpeedMph()
+      if (_speedMph > CONFIG.GPS_HEADING_MIN_SPEED_MPH && !PassengerMode.isEnabled()) return; // see setSpeedMph()
       _menuOpen ? _close() : _open();
     });
 
@@ -196,8 +204,36 @@ const LogPanel = (() => {
     if (!_userState) return;
     const observation = ObservationLogger.buildObservation(item, _userState, outcomeCode);
     await ObservationLogger.record(observation);
-    if (_menuOpen) _render(); // refresh fallback-count badge if it just changed
+    if (_menuOpen) _render();
+    _updateFallbackBadge();
   }
 
-  return { init, update, isOpen, setSpeedMph, setPosition };
+  /**
+   * 2026-09-27 — real gap found investigating a tester whose observations
+   * never reached the central log: ObservationLogger.record() silently
+   * falls back to localStorage-only on any network failure and returns
+   * `ok: true` either way, so every log button (this panel's own rows AND
+   * the NAV/AIR popup's) gave identical "logged!" feedback whether the
+   * observation reached the server or is stuck on that one device. The
+   * only place this was ever surfaced was a buried Settings row ("N
+   * buffered observations") nobody had reason to check unless told to.
+   *
+   * Puts a small, unmissable badge directly on the always-visible LOG
+   * button the moment ObservationLogger.fallbackCount() is nonzero — a
+   * data-attribute + CSS ::after (see VCAS.css) rather than a DOM element,
+   * so it survives independently of whether the menu itself is open/
+   * rebuilt. Called after every _logObservation() (so a failure shows up
+   * the instant it happens) and once from init() (so a tester who's been
+   * quietly buffering for days sees it on their very next app open, not
+   * only after their next log attempt).
+   */
+  function _updateFallbackBadge() {
+    const toggle = document.getElementById("lp-toggle");
+    if (!toggle) return;
+    const count = ObservationLogger.fallbackCount();
+    if (count > 0) toggle.dataset.fallback = count > 99 ? "99+" : String(count);
+    else delete toggle.dataset.fallback;
+  }
+
+  return { init, update, isOpen, setSpeedMph, setPosition, refreshFallbackBadge: _updateFallbackBadge };
 })();
