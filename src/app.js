@@ -348,6 +348,8 @@
     _applyThemeToDom(initialTheme);
     ColorblindMode.init();
     _updateColorblindToggleBtn();
+    PassengerMode.init();
+    _updatePassengerToggleBtn();
     SimplifiedTypeMode.init();
     _updateSimplifyTypesToggleBtn();
     AirRangeRingsOption.init();
@@ -1111,7 +1113,7 @@
    * if it's already open, mirroring _syncCalibButtonState()'s own shape —
    * see applySpeedOverrideIfActive()'s own call to this. */
   function _syncUserepButtonState() {
-    const blocked = userSpeedMph > CONFIG.GPS_HEADING_MIN_SPEED_MPH;
+    const blocked = _interactionBlocked();
     document.getElementById("btn-userep-open")?.classList.toggle("userep-toggle-disabled", blocked);
     if (blocked) {
       const screen = document.getElementById("userep-screen");
@@ -1123,7 +1125,7 @@
    * (a multi-field form is real screen interaction, unlike the Weather
    * screen's own read-only display, which stays ungated). */
   function openUserepScreen() {
-    if (userSpeedMph > CONFIG.GPS_HEADING_MIN_SPEED_MPH) return;
+    if (_interactionBlocked()) return;
     _renderUserepForm();
     document.getElementById("userep-screen")?.classList.remove("hidden");
   }
@@ -1226,7 +1228,7 @@
    * the next scheduled refresh()) before closing the form on a short
    * delay, so the confirmation message is actually readable. */
   async function onUserepSubmitClick() {
-    if (userSpeedMph > CONFIG.GPS_HEADING_MIN_SPEED_MPH) {
+    if (_interactionBlocked()) {
       closeUserepScreen();
       return;
     }
@@ -1859,6 +1861,15 @@
       });
     });
 
+    // 8z. Passenger mode toggle
+    const btnPassenger = document.getElementById("btn-passenger-toggle");
+    if (btnPassenger) {
+      btnPassenger.addEventListener("click", (e) => {
+        e.preventDefault();
+        onPassengerToggleClick();
+      });
+    }
+
     // 9. Colour-blind-safe visibility palette toggle
     const btnColorblind = document.getElementById("btn-colorblind-toggle");
     if (btnColorblind) {
@@ -1969,6 +1980,31 @@
    */
   function _applyNavStyleToDom() {
     document.body.dataset.navStyle = NavDisplayStyle.get();
+  }
+
+  // ---- Passenger mode ----
+
+  /** True while distraction-gated controls (LOG, popup buttons, USEREP,
+   * manual tilt) must be locked: moving above the threshold AND the user
+   * hasn't declared themselves a passenger. */
+  function _interactionBlocked() {
+    return !PassengerMode.isEnabled() && userSpeedMph > CONFIG.GPS_HEADING_MIN_SPEED_MPH;
+  }
+
+  function onPassengerToggleClick() {
+    PassengerMode.toggle();
+    _updatePassengerToggleBtn();
+    // Re-run the shared speed convergence point so every gated control
+    // re-evaluates immediately (and re-locks if turned off while moving).
+    applySpeedOverrideIfActive();
+  }
+
+  function _updatePassengerToggleBtn() {
+    const on = PassengerMode.isEnabled();
+    const btn = document.getElementById("btn-passenger-toggle");
+    if (!btn) return;
+    btn.textContent = on ? "On" : "Off";
+    btn.classList.toggle("active", on);
   }
 
   // ---- Colour-blind-safe visibility palette ----
@@ -2158,7 +2194,7 @@
     const slider = document.getElementById("manual-tilt-slider");
     const valueLabel = document.getElementById("manual-tilt-value");
 
-    const disabledBySpeed = userSpeedMph > CONFIG.GPS_HEADING_MIN_SPEED_MPH;
+    const disabledBySpeed = _interactionBlocked();
     toggle.classList.toggle("manual-tilt-toggle-disabled", disabledBySpeed);
     toggle.classList.toggle("active", ManualTilt.isEnabled());
 
@@ -2182,7 +2218,7 @@
   }
 
   function onManualTiltToggleClick() {
-    if (userSpeedMph > CONFIG.GPS_HEADING_MIN_SPEED_MPH) return; // can't even enable while moving
+    if (_interactionBlocked()) return; // can't even enable while moving
     ManualTilt.setEnabled(!ManualTilt.isEnabled());
     _syncManualTiltUI();
     _reapplyCameraNow();
@@ -2308,15 +2344,16 @@
     // both the real GPS path (onGpsSuccess) and the dev speed override
     // (onSpeedSimChanged) stay in sync with a single line, not two that
     // could drift.
-    LogPanel.setSpeedMph(userSpeedMph);
-    UI.setSpeedMph(userSpeedMph);
+    const gateSpeedMph = PassengerMode.isEnabled() ? 0 : userSpeedMph;
+    LogPanel.setSpeedMph(gateSpeedMph);
+    UI.setSpeedMph(gateSpeedMph);
     // Hybrid's manual-tilt override (2026-09-09) — same convergence point,
     // same reasoning: force-disables the override the instant speed
     // crosses CONFIG.GPS_HEADING_MIN_SPEED_MPH (direct instruction: "if
     // the user... go[es] over the 5mph limit it will automatically revert
     // to the default position"), and keeps the toggle's dimmed state /
     // panel visibility in sync either way.
-    ManualTilt.setSpeedMph(userSpeedMph);
+    ManualTilt.setSpeedMph(gateSpeedMph);
     _syncManualTiltUI();
     // 3D View (2026-09-09) — same convergence point, same reasoning as
     // ManualTilt just above: pointing a phone up to scan the sky is at
